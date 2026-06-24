@@ -1,0 +1,115 @@
+networks:
+  monitoring:
+    name: monitoring
+
+
+services:
+  # alloy:
+  #   image: grafana/alloy:latest
+  #   container_name: alloy
+  #   # user: 1000:1000
+  #   ports:
+  #     - 12345:12345
+  #   volumes:
+  #     - ./config.alloy:/etc/alloy/config.alloy
+  #     # - ./chameleon_logs:/chameleon_logs:ro
+  #     - /mnt/nas/docker_data/log_analysis/chameleon_raw_logs:/chameleon_logs:ro
+  #   command: [
+  #     "run",
+  #     "--server.http.listen-addr=0.0.0.0:12345",
+  #     "--storage.path=/var/lib/alloy/data",
+  #     "/etc/alloy/config.alloy",
+  #   ]
+  #   networks:
+  #     - monitoring
+  #   depends_on:
+  #     victorialogs:
+  #       condition: service_healthy
+  #     grafana:
+  #       condition: service_healthy
+
+
+  vector:
+    image: timberio/vector:0.46.1-debian
+    container_name: vector
+    ports:
+      - 8686:8686
+    volumes:
+      - ./vector.yaml:/etc/vector/vector.yaml:ro
+      - /mnt/nas/docker_data/log_analysis/chameleon_raw_logs:/chameleon_logs:ro
+    networks:
+      - monitoring
+    depends_on:
+      victorialogs:
+        condition: service_healthy
+      grafana:
+        condition: service_healthy
+
+
+  victorialogs:
+    image: docker.io/victoriametrics/victoria-logs:v1.21.0-victorialogs
+    container_name: victorialogs
+    user: 1000:1000
+    ports:
+      - 9428:9428
+    volumes:
+      # - ./victorialogs_data:/victoria-logs-data
+      - /mnt/nas/docker_data/log_analysis/victorialogs_data:/victoria-logs-data
+    command:
+      - -storageDataPath=victoria-logs-data
+      - -retentionPeriod=1y
+      # - -retention.maxDiskSpaceUsageBytes=100GiB
+    stdin_open: true
+    tty: true
+    networks:
+      - monitoring
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9428/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    user: 1000:1000
+    volumes:
+      # - ./grafana_data:/var/lib/grafana
+      - /mnt/nas/docker_data/log_analysis/grafana_data:/var/lib/grafana
+      - /mnt/nas/docker_data/log_analysis/chameleon.db:/chameleon_db/chameleon_PP4.db
+    environment:
+      - GF_PATHS_PROVISIONING=/etc/grafana/provisioning
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+      - GF_INSTALL_PLUGINS=victoriametrics-logs-datasource, yesoreyeram-infinity-datasource, frser-sqlite-datasource
+    ports:
+      - "3000:3000"
+    networks:
+      - monitoring
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+# volumes:
+#   chameleon_raw_logs:
+#     driver: local
+#     driver_opts:
+#       type: nfs
+#       o: nfsvers=4,addr=10.123.123.1,rw
+#       device: ":/mnt/nas/docker_data/log_analysis/chameleon_raw_logs"
+#   victorialogs_data:
+#     driver: local
+#     driver_opts:
+#       type: nfs
+#       o: nfsvers=4,addr=10.123.123.1,rw
+#       device: ":/mnt/nas/docker_data/log_analysis/victorialogs_data"
+#   grafana_data:
+#     driver: local
+#     driver_opts:
+#       type: nfs
+#       o: nfsvers=4,addr=10.123.123.1,rw
+#       device: ":/mnt/nas/docker_data/log_analysis/grafana_data"

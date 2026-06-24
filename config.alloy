@@ -1,0 +1,63 @@
+local.file_match "local_files" {
+    path_targets = [{"__path__" = "/chameleon_logs/**/chameleon*.log"}]
+    sync_period = "5s"
+}
+
+loki.source.file "log_scrape" {
+    targets    = local.file_match.local_files.targets
+    forward_to = [loki.relabel.add_folder_label.receiver]
+    tail_from_end = false
+}
+
+loki.relabel "add_folder_label" {
+    forward_to = [loki.process.parse_chameleon_logs.receiver]
+    rule {
+        source_labels = ["filename"]
+        regex = "/chameleon_logs/([^/]+)/.*"
+        target_label = "instrument"
+        replacement = "$1"
+    }
+    rule {
+        target_label = "job"
+        replacement = "chameleon"
+    }
+}
+
+loki.process "parse_chameleon_logs" {
+    stage.multiline {
+        firstline = "^\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\|"
+        max_wait_time = "3s"
+    }
+
+    stage.regex {
+        expression = "^(?P<ts>\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d+)\\|(?P<level>[A-Z]+)\\|\\s*(?P<module>[^|]+)\\|\\s*(?P<msg>.+)$"
+    }
+
+    stage.timestamp {
+        source = "ts"
+        format = "2006/01/02 15:04:05.000"
+        location = "Local"
+    }  
+
+    stage.labels {
+        values = {
+            level = "",
+        }
+    }
+    
+    forward_to = [loki.write.victorialogs.receiver]
+}
+
+loki.write "victorialogs" {
+    endpoint {
+        url = "http://172.24.12.2:9428/insert/loki/api/v1/push"
+    }
+}
+
+livedebugging {
+  enabled = true
+}
+
+logging {
+	level = "info"
+}

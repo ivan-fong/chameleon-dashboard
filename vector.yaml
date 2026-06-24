@@ -1,0 +1,49 @@
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+sources:
+  chameleon_logs:
+    type: file
+    include:
+      - /chameleon_logs/**/chameleon*.log
+    multiline:
+      mode: halt_before
+      start_pattern: ^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\|
+      condition_pattern: ^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\|
+      timeout_ms: 60000
+    
+transforms:
+  msg_parser:
+    type: remap
+    inputs:
+      - chameleon_logs
+    source: |
+      # Extract folder name from file path for the "instrument" label
+      match = parse_regex!(.file, r'/chameleon_logs/(?P<instrument>[^/]+)/')
+      .instrument = match.instrument
+
+      # Set the "job" label
+      .job = "chameleon"
+
+      # Extract timestamp and level with Regex
+      parsed = parse_regex!(.message, r'^(?P<ts>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\|(?P<level>[A-Z]+)\|')
+      .timestamp = parse_timestamp!(parsed.ts, format: "%Y/%m/%d %H:%M:%S%.3f")
+      .level = parsed.level
+
+      del(.source_type)
+      del(.host)
+
+sinks:
+  victorialogs:
+    type: elasticsearch
+    inputs: [msg_parser]
+    endpoints: [http://victorialogs:9428/insert/elasticsearch/]
+    mode: bulk
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    query:
+      _msg_field: message
+      _time_field: timestamp
+      _stream_fields: job, instrument
